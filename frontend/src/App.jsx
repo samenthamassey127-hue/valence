@@ -7,8 +7,10 @@ import {
   Globe,
   Headphones,
   Mic,
+  Printer,
   Scale,
   Settings,
+  Share2,
   ShieldCheck,
   Sparkles,
   Square,
@@ -52,6 +54,13 @@ const SAMPLE_VOICES = [
 
 const DEFAULT_BARS = [24, 42, 68, 36, 80, 52, 30, 62, 44, 28]
 
+const CLARIFY_CHIPS = [
+  { label: 'Electricity', hint: 'electricity meter disconnected' },
+  { label: 'Water Supply', hint: 'municipal water pipeline cutoff' },
+  { label: 'Traffic / RTO', hint: 'traffic police challan and keys' },
+  { label: 'Municipal Desk', hint: 'municipal certificate delay bribe' },
+]
+
 export default function App() {
   const [view, setView] = useState('speak') // 'speak' | 'ledger' | 'statutes'
   const [language, setLanguage] = useState('hinglish')
@@ -62,7 +71,9 @@ export default function App() {
   const [noiseWarning, setNoiseWarning] = useState(false)
   const [clarification, setClarification] = useState(null)
   const [activeCase, setActiveCase] = useState(null)
-  const [cardTab, setCardTab] = useState('inear') // 'inear' | 'rti' | 'grievance'
+  const [cardTab, setCardTab] = useState('inear') // 'inear' | 'rti' | 'grievance' | 'escalate'
+  const [counterKey, setCounterKey] = useState(null) // null | 'refuses' | 'cash' | 'server_down'
+  const [ledgerFilter, setLedgerFilter] = useState('All')
   const [cases, setCases] = useState([])
   const [statutes, setStatutes] = useState([])
   const [copied, setCopied] = useState(false)
@@ -200,8 +211,8 @@ export default function App() {
     rec.continuous = true
     rec.interimResults = true
 
-    const baseText = clarification ? `${transcriptRef.current} ` : ''
-    if (!clarification) {
+    const hadClarification = Boolean(clarification)
+    if (!hadClarification) {
       transcriptRef.current = ''
       setTranscript('')
     }
@@ -218,7 +229,7 @@ export default function App() {
         }
       }
       if (finalChunk) {
-        transcriptRef.current = `${baseText}${finalChunk}`.trim()
+        transcriptRef.current = `${transcriptRef.current} ${finalChunk}`.trim()
       }
       const display = `${transcriptRef.current} ${interim}`.trim()
       setTranscript(display)
@@ -278,6 +289,7 @@ export default function App() {
         speakText(data.clarification_question, targetLang)
       } else {
         setActiveCase(data)
+        setCounterKey(null)
         setCardTab('inear')
         speakText(data.in_ear_script, targetLang)
         fetchCases()
@@ -322,18 +334,58 @@ export default function App() {
     }
   }
 
+  function getActiveAudioText() {
+    if (!activeCase) return ''
+    if (counterKey && activeCase.escalation?.counter_scripts?.[counterKey]) {
+      return activeCase.escalation.counter_scripts[counterKey]
+    }
+    return activeCase.in_ear_script
+  }
+
+  function handleCounterTap(key) {
+    if (!activeCase) return
+    const nextKey = counterKey === key ? null : key
+    setCounterKey(nextKey)
+    const spoken = nextKey
+      ? activeCase.escalation?.counter_scripts?.[nextKey] || activeCase.in_ear_script
+      : activeCase.in_ear_script
+    speakText(spoken, activeCase.language)
+  }
+
   function copyCurrentTab() {
     if (!activeCase) return
     const text =
       cardTab === 'inear'
-        ? activeCase.in_ear_script
+        ? getActiveAudioText()
         : cardTab === 'rti'
           ? activeCase.rti_draft
-          : activeCase.grievance_draft
+          : cardTab === 'grievance'
+            ? activeCase.grievance_draft
+            : activeCase.escalation?.first_appeal_draft || activeCase.rti_draft
     navigator.clipboard.writeText(text)
     setCopied(true)
     setTimeout(() => setCopied(false), 1800)
   }
+
+  function shareOnWhatsApp() {
+    if (!activeCase) return
+    const msg =
+      `VALENCE Civic Dossier [${activeCase.case_code}]\n` +
+      `Department: ${activeCase.department}\n` +
+      `Statute: ${activeCase.statute_ref}\n\n` +
+      `Spoken Defense:\n"${getActiveAudioText()}"\n\n` +
+      `RTI Filed under Section 6(1) & Section 20 (₹250/day officer liability).`
+    window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer')
+  }
+
+  const filteredCases =
+    ledgerFilter === 'All' ? cases : cases.filter((c) => c.status === ledgerFilter)
+
+  const totalDemandsBlocked = cases.reduce((acc, c) => {
+    if (!c.extortion_amount) return acc
+    const num = parseInt(String(c.extortion_amount).replace(/[^0-9]/g, ''), 10)
+    return acc + (Number.isNaN(num) ? 0 : num)
+  }, 0)
 
   function saveSettings() {
     localStorage.setItem('valence_gemini_key', geminiKey.trim())
@@ -492,9 +544,27 @@ export default function App() {
               )}
 
               {clarification && (
-                <div className="clarify-banner">
-                  <Volume2 size={16} color="#E09F3E" style={{ flexShrink: 0 }} />
-                  <span>{clarification}</span>
+                <div className="clarify-banner" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <Volume2 size={16} color="#E09F3E" style={{ flexShrink: 0 }} />
+                    <span>{clarification}</span>
+                  </div>
+                  <div className="clarify-chips">
+                    {CLARIFY_CHIPS.map((chip) => (
+                      <button
+                        key={chip.label}
+                        className="counter-pill"
+                        onClick={() => {
+                          const merged = `${transcript} ${chip.hint}`.trim()
+                          setTranscript(merged)
+                          transcriptRef.current = merged
+                          runAnalyze(merged, language)
+                        }}
+                      >
+                        {chip.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -568,7 +638,7 @@ export default function App() {
                       className={`card-tab ${cardTab === 'inear' ? 'active' : ''}`}
                       onClick={() => setCardTab('inear')}
                     >
-                      In-Ear Script
+                      In-Ear
                     </button>
                     <button
                       className={`card-tab ${cardTab === 'rti' ? 'active' : ''}`}
@@ -582,15 +652,70 @@ export default function App() {
                     >
                       CPGRAMS
                     </button>
+                    <button
+                      className={`card-tab ${cardTab === 'escalate' ? 'active' : ''}`}
+                      onClick={() => setCardTab('escalate')}
+                    >
+                      Escalate
+                    </button>
                   </div>
 
                   <div className="dossier-body">
                     {cardTab === 'inear' ? (
-                      <div className="in-ear-quote">“{activeCase.in_ear_script}”</div>
+                      <>
+                        <div className="in-ear-quote">“{getActiveAudioText()}”</div>
+                        {activeCase.escalation?.counter_scripts && (
+                          <div className="counter-row">
+                            <button
+                              className={`counter-pill ${counterKey === 'refuses' ? 'active' : ''}`}
+                              onClick={() => handleCounterTap('refuses')}
+                            >
+                              Officer Refuses?
+                            </button>
+                            <button
+                              className={`counter-pill ${counterKey === 'cash' ? 'active' : ''}`}
+                              onClick={() => handleCounterTap('cash')}
+                            >
+                              Demands Cash?
+                            </button>
+                            <button
+                              className={`counter-pill ${counterKey === 'server_down' ? 'active' : ''}`}
+                              onClick={() => handleCounterTap('server_down')}
+                            >
+                              Server Down?
+                            </button>
+                          </div>
+                        )}
+                      </>
                     ) : cardTab === 'rti' ? (
                       activeCase.rti_draft
-                    ) : (
+                    ) : cardTab === 'grievance' ? (
                       activeCase.grievance_draft
+                    ) : (
+                      <div>
+                        <div className="ladder-step">
+                          <div className="ladder-label">TODAY · ON-SITE PUSHBACK</div>
+                          <div>Speak in-ear script + record officer Desk ID</div>
+                        </div>
+                        <div className="ladder-step">
+                          <div className="ladder-label">
+                            BY {activeCase.escalation?.sla_deadline || 'SLA DEADLINE'} · CHARTER SLA
+                          </div>
+                          <div>
+                            {activeCase.escalation?.filing_fee || '₹10 Statutory Fee'} ·{' '}
+                            {activeCase.escalation?.filing_channel || 'rtionline.gov.in'}
+                          </div>
+                        </div>
+                        <div className="ladder-step">
+                          <div className="ladder-label">
+                            AFTER {activeCase.escalation?.appeal_deadline || '30 DAYS'} · SEC 19(1) APPEAL
+                          </div>
+                          <div style={{ whiteSpace: 'pre-wrap' }}>
+                            {activeCase.escalation?.first_appeal_draft ||
+                              'Section 19(1) First Appeal triggers ₹250/day personal salary penalty under Section 20.'}
+                          </div>
+                        </div>
+                      </div>
                     )}
                   </div>
 
@@ -601,31 +726,49 @@ export default function App() {
                       onClick={() =>
                         isSpeaking
                           ? stopSpeaking()
-                          : speakText(activeCase.in_ear_script, activeCase.language)
+                          : speakText(getActiveAudioText(), activeCase.language)
                       }
                     >
                       <Volume2 size={15} />
                       <span>{isSpeaking ? 'Stop Audio' : 'Play Voice'}</span>
                     </button>
 
-                    <div style={{ display: 'flex', gap: '8px' }}>
+                    <div style={{ display: 'flex', gap: '6px' }}>
                       <button
                         className="btn-secondary"
-                        style={{ padding: '9px 14px', fontSize: '12px' }}
+                        style={{ padding: '9px 12px', fontSize: '12px' }}
                         onClick={copyCurrentTab}
                       >
                         {copied ? <Check size={14} /> : <Copy size={14} />}
                         <span>{copied ? 'Copied' : 'Copy'}</span>
                       </button>
 
+                      <button
+                        className="icon-pill"
+                        title="Share on WhatsApp"
+                        onClick={shareOnWhatsApp}
+                      >
+                        <Share2 size={14} />
+                      </button>
+
+                      <button
+                        className="icon-pill"
+                        title="Print / Save PDF"
+                        onClick={() => {
+                          if (cardTab === 'inear') setCardTab('rti')
+                          setTimeout(() => window.print(), 80)
+                        }}
+                      >
+                        <Printer size={14} />
+                      </button>
+
                       {activeCase.id && (
                         <a
                           href={`/api/cases/${activeCase.id}/export`}
-                          className="btn-secondary"
-                          style={{ padding: '9px 14px', fontSize: '12px', textDecoration: 'none' }}
+                          className="icon-pill"
+                          title="Download .txt Dossier"
                         >
                           <Download size={14} />
-                          <span>Export</span>
                         </a>
                       )}
                     </div>
@@ -644,6 +787,11 @@ export default function App() {
                 <h2 className="serif-display" style={{ fontSize: '34px', fontWeight: 400 }}>
                   Case Ledger
                 </h2>
+                {totalDemandsBlocked > 0 && (
+                  <div style={{ fontSize: '13px', color: 'var(--amber-soft)', marginTop: '4px' }}>
+                    ₹{totalDemandsBlocked.toLocaleString('en-IN')} informal cash demands flagged
+                  </div>
+                )}
               </div>
               <button className="btn-primary" onClick={() => setView('speak')}>
                 <Mic size={15} />
@@ -651,8 +799,20 @@ export default function App() {
               </button>
             </div>
 
+            <div className="filter-row">
+              {['All', 'Drafted', 'RTI Filed', 'Resolved'].map((f) => (
+                <button
+                  key={f}
+                  className={`counter-pill ${ledgerFilter === f ? 'active' : ''}`}
+                  onClick={() => setLedgerFilter(f)}
+                >
+                  {f}
+                </button>
+              ))}
+            </div>
+
             <div className="cards-grid">
-              {cases.map((item) => (
+              {filteredCases.map((item) => (
                 <div key={item.id} className="glass-card" style={{ padding: '18px' }}>
                   <div className="card-top-row" style={{ marginBottom: '10px' }}>
                     <span style={{ fontWeight: 700, color: '#F4EDE0' }}>{item.case_code}</span>

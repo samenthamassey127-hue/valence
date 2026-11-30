@@ -586,6 +586,66 @@ body {
   margin-top: 8px;
 }
 
+/* Live Confrontation Counter-Pills */
+.counter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(244, 237, 224, 0.1);
+}
+
+.counter-pill {
+  border: 1px solid rgba(224, 159, 62, 0.32);
+  background: rgba(224, 159, 62, 0.1);
+  color: var(--amber-soft);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 6px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.counter-pill:hover,
+.counter-pill.active {
+  background: var(--amber);
+  color: var(--navy-deep);
+  border-color: var(--amber);
+}
+
+.clarify-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.ladder-step {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(20, 33, 61, 0.72);
+  border: 1px solid rgba(244, 237, 224, 0.1);
+  margin-bottom: 8px;
+}
+
+.ladder-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--amber-soft);
+  margin-bottom: 2px;
+}
+
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
 @media (max-width: 920px) {
   .hero-grid {
     grid-template-columns: 1fr;
@@ -596,5 +656,31 @@ body {
   }
   .topbar {
     flex-wrap: wrap;
+  }
+}
+
+@media print {
+  .ambient-mesh,
+  .fluted-lines,
+  .topbar,
+  .bottom-strip,
+  .cta-row,
+  .voice-box,
+  .card-tabs,
+  .card-actions,
+  .counter-row {
+    display: none !important;
+  }
+  .valence-canvas,
+  .glass-card,
+  .dossier-body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    border: none !important;
+    box-shadow: none !important;
+    max-height: none !important;
+  }
+  .hero-grid {
+    grid-template-columns: 1fr !important;
   }
 }

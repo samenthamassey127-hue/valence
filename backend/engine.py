@@ -6,7 +6,7 @@ import json
 import os
 import random
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from db import list_statutes
@@ -158,7 +158,7 @@ def _build_grievance_draft(
     location: str | None,
 ) -> str:
     today_str = datetime.now().strftime("%d %B %Y")
-    amount_note = f" and unreceipted cash demand of {amount}" if amount else ""
+    amount_note = f" involving an informal cash demand of {amount}" if amount else ""
     location_note = f" at {location}" if location else ""
 
     return (
@@ -175,6 +175,66 @@ def _build_grievance_draft(
         f"2. Departmental inquiry into official non-compliance and prevention of informal cash demands.\n"
         f"3. Parallel RTI Form-A ({case_code}) logged for inspection log and work order verification."
     )
+
+
+COUNTER_REBUTTALS: dict[str, dict[str, str]] = {
+    "refuses": {
+        "en-IN": "Under Right to Public Services rules, you must give any refusal in writing with your desk ID. My case {case_code} is already logged.",
+        "hi-IN": "लोक सेवा कानून के तहत आप बिना लिखित कारण और डेस्क आईडी के मना नहीं कर सकते। मेरा केस {case_code} दर्ज हो चुका है।",
+        "hinglish": "Public Services Act ke under aap bina written reason aur desk ID ke refuse nahi kar sakte. Mera case {case_code} logged hai.",
+        "ta-IN": "பொது சேவை உரிமைச் சட்டத்தின் கீழ் எழுத்துப்பூர்வ காரணம் இல்லாமல் மறுக்க முடியாது. வழக்கு {case_code} பதிவாகியுள்ளது.",
+        "mr-IN": "सेवा हक्क कायद्यानुसार लेखी कारणाशिवाय नकार देता येत नाही. माझा केस {case_code} नोंदवला आहे.",
+        "te-IN": "ప్రజా సేవా చట్టం ప్రకారం లిఖితపూర్వక కారణం లేకుండా నిరాకరించలేరు. నా కేసు {case_code} నమోదైంది.",
+        "bn-IN": "জনসেবা আইন অনুযায়ী লিখিত কারণ ছাড়া আপনি ফিরিয়ে দিতে পারেন না। আমার কেস {case_code} নথিভুক্ত হয়েছে।",
+    },
+    "cash": {
+        "en-IN": "Asking for cash without an official receipt is a cognizable offence under Prevention of Corruption Act Section 7. Please issue a formal digital receipt.",
+        "hi-IN": "बिना सरकारी रसीद के नकद पैसे मांगना भ्रष्टाचार निवारण अधिनियम धारा 7 के तहत अपराध है। कृपया आधिकारिक रसीद दें।",
+        "hinglish": "Bina official receipt cash maangna Prevention of Corruption Act Section 7 ke under crime hai. Please digital receipt dijiye.",
+        "ta-IN": "ரசீது இல்லாமல் பணம் கேட்பது ஊழல் தடுப்புச் சட்டம் பிரிவு 7-ன் கீழ் குற்றமாகும். அதிகாரப்பூர்வ ரசீது தாருங்கள்.",
+        "mr-IN": "पावतीशिवाय रोख पैसे मागणे भ्रष्टाचार प्रतिबंधक कायदा कलम ७ अंतर्गत गुन्हा आहे. कृपया अधिकृत पावती द्या.",
+        "te-IN": "రసీదు లేకుండా నగదు అడగడం అవినీతి నిరోధక చట్టం సెక్షన్ 7 ప్రకారం నేరం. అధికారిక రసీదు ఇవ్వండి.",
+        "bn-IN": "রসিদ ছাড়া নগদ টাকা চাওয়া দুর্নীতি দমন আইন ধারা ৭ অনুযায়ী অপরাধ। অনুগ্রহ করে অফিসিয়াল রসিদ দিন।",
+    },
+    "server_down": {
+        "en-IN": "Citizen Charters mandate manual General Diary acknowledgment when portals are down. Kindly note case {case_code} on record with a timestamp.",
+        "hi-IN": "सर्वर डाउन होने पर भी सिटिजन चार्टर के तहत मैनुअल पावती देना अनिवार्य है। कृपया तारीख और समय के साथ केस {case_code} की रसीद दें।",
+        "hinglish": "Server down hone par bhi Citizen Charter ke under manual acknowledgment dena mandatory hai. Please timestamp ke saath receipt dijiye.",
+        "ta-IN": "சர்வர் பழுதானாலும் கையேடு ஒப்புதல் ரசீது வழங்குவது கட்டாயம். தயவுசெய்து தேதி நேரத்துடன் {case_code} பதிவு செய்யுங்கள்.",
+        "mr-IN": "सर्व्हर बंद असला तरी लेखी पोचपावती देणे बंधनकारक आहे. कृपया तारीख आणि वेळेसह केस {case_code} ची पावती द्या.",
+        "te-IN": "సర్వర్ పనిచేయకపోయినా మాన్యువల్ రసీదు ఇవ్వడం తప్పనిసరి. దయచేసి తేదీ సమయంతో కేసు {case_code} నమోదు చేయండి.",
+        "bn-IN": "সার্ভার ডাউন থাকলেও ম্যানুয়াল রসিদ দেওয়া বাধ্যতামূলক। অনুগ্রহ করে তারিখ ও সময়সহ কেস {case_code} নথিভুক্ত করুন।",
+    },
+}
+
+
+def _build_escalation_info(case_code: str, statute: dict[str, Any], language: str) -> dict[str, Any]:
+    now = datetime.now()
+    sla_date = (now + timedelta(days=int(statute["sla_days"]))).strftime("%d %b %Y")
+    appeal_date = (now + timedelta(days=30)).strftime("%d %b %Y")
+
+    first_appeal = (
+        f"FIRST APPEAL — SECTION 19(1) OF THE RTI ACT, 2005 [{case_code}]\n"
+        f"Filed On / After: {appeal_date} (Upon PIO non-response)\n"
+        f"To: The First Appellate Authority (FAA), {statute['department']}\n\n"
+        f"Grounds: The Public Information Officer failed to furnish records for Form-A RTI {case_code} "
+        f"within the mandatory 30-day period under Section 7(1). Request immediate disclosure free of charge "
+        f"under Section 7(6) and initiation of ₹250/day salary penalty proceedings under Section 20(1)."
+    )
+
+    counters = {
+        key: tpl_map.get(language, tpl_map["en-IN"]).format(case_code=case_code)
+        for key, tpl_map in COUNTER_REBUTTALS.items()
+    }
+
+    return {
+        "sla_deadline": sla_date,
+        "appeal_deadline": appeal_date,
+        "filing_fee": "₹10 Statutory Fee (₹0 for BPL)",
+        "filing_channel": "rtionline.gov.in or Speed Post",
+        "first_appeal_draft": first_appeal,
+        "counter_scripts": counters,
+    }
 
 
 def _try_gemini_enrichment(
@@ -254,6 +314,8 @@ def analyze_voice_input(
             grievance_draft = enriched["grievance_draft"]
             engine_mode = "gemini-statutory-rag"
 
+    escalation = _build_escalation_info(case_code, matched, language)
+
     return {
         "needs_clarification": False,
         "case_code": case_code,
@@ -269,5 +331,6 @@ def analyze_voice_input(
         "in_ear_script": in_ear_script,
         "rti_draft": rti_draft,
         "grievance_draft": grievance_draft,
+        "escalation": escalation,
         "engine_mode": engine_mode,
     }
