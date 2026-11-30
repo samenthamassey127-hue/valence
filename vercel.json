@@ -3,7 +3,13 @@
   "buildCommand": "cd frontend && npm install && npm run build && rm -rf ../public && cp -r dist ../public",
   "headers": [
     {
-      "source": "/(index.html)?",
+      "source": "/",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
+      ]
+    },
+    {
+      "source": "/index.html",
       "headers": [
         { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
       ]

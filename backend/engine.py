@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import random
 import re
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -333,4 +336,79 @@ def analyze_voice_input(
         "grievance_draft": grievance_draft,
         "escalation": escalation,
         "engine_mode": engine_mode,
+    }
+
+
+WHISPER_LANG_MAP: dict[str, str] = {
+    "en-IN": "en",
+    "hi-IN": "hi",
+    "hinglish": "hi",
+    "ta-IN": "ta",
+    "mr-IN": "mr",
+    "te-IN": "te",
+    "bn-IN": "bn",
+}
+
+
+def transcribe_audio_base64(
+    audio_base64: str,
+    mime_type: str = "audio/webm",
+    language: str = "en-IN",
+    groq_key: str | None = None,
+    gemini_key: str | None = None,
+) -> dict[str, Any]:
+    """Transcribe spoken audio using Groq Whisper (whisper-large-v3-turbo) or Gemini Audio."""
+    raw_b64 = audio_base64.split(",", 1)[-1].strip()
+    audio_bytes = base64.b64decode(raw_b64)
+
+    eff_groq = (groq_key or os.getenv("GROQ_API_KEY") or "").strip()
+    if eff_groq:
+        boundary = "----ValenceAudioBoundary7MA4YWxkTrZu0gW"
+        ext = "mp4" if "mp4" in mime_type else "ogg" if "ogg" in mime_type else "webm"
+        lang_iso = WHISPER_LANG_MAP.get(language, "en")
+        parts = [
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-large-v3-turbo\r\n".encode(),
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\n{lang_iso}\r\n".encode(),
+            (
+                f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.{ext}\"\r\n"
+                f"Content-Type: {mime_type}\r\n\r\n"
+            ).encode()
+            + audio_bytes
+            + b"\r\n",
+            f"--{boundary}--\r\n".encode(),
+        ]
+        body = b"".join(parts)
+        req = urllib.request.Request(
+            "https://api.groq.com/openai/v1/audio/transcriptions",
+            data=body,
+            headers={
+                "Authorization": f"Bearer {eff_groq}",
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+                "User-Agent": "valence-voice/1.0",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode())
+            return {"transcript": data.get("text", "").strip(), "provider": "groq-whisper-v3-turbo"}
+
+    eff_gemini = (gemini_key or os.getenv("GEMINI_API_KEY") or "").strip()
+    if eff_gemini:
+        from google import genai  # type: ignore
+        from google.genai import types  # type: ignore
+
+        client = genai.Client(api_key=eff_gemini)
+        resp = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=[
+                f"Transcribe this spoken civic grievance accurately in {language}. Output ONLY the exact spoken words.",
+                types.Part.from_bytes(data=audio_bytes, mime_type=mime_type),
+            ],
+        )
+        return {"transcript": (resp.text or "").strip(), "provider": "gemini-audio"}
+
+    return {
+        "transcript": "",
+        "provider": "none",
+        "error": "No Groq or Gemini API key configured for cloud audio transcription.",
     }

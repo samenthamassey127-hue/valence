@@ -80,10 +80,14 @@ export default function App() {
   const [isSpeaking, setIsSpeaking] = useState(false)
   const [showTranscriptBox, setShowTranscriptBox] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
+  const [groqKey, setGroqKey] = useState(() => localStorage.getItem('valence_groq_key') || '')
   const [geminiKey, setGeminiKey] = useState(() => localStorage.getItem('valence_gemini_key') || '')
+  const [voiceNotice, setVoiceNotice] = useState('')
   const [sampleIdx, setSampleIdx] = useState(0)
 
   const recognitionRef = useRef(null)
+  const mediaRecorderRef = useRef(null)
+  const audioChunksRef = useRef([])
   const audioCtxRef = useRef(null)
   const animFrameRef = useRef(null)
   const streamRef = useRef(null)
@@ -144,9 +148,9 @@ export default function App() {
     setIsSpeaking(false)
   }
 
-  async function startAudioMonitoring() {
+  async function startAudioMonitoring(existingStream = null) {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const stream = existingStream || (await navigator.mediaDevices.getUserMedia({ audio: true }))
       streamRef.current = stream
       const AudioCtx = window.AudioContext || window.webkitAudioContext
       const ctx = new AudioCtx()
@@ -188,7 +192,43 @@ export default function App() {
     setNoiseWarning(false)
   }
 
-  function toggleListening() {
+  async function transcribeAudioBlob(blob) {
+    const reader = new FileReader()
+    reader.onloadend = async () => {
+      try {
+        const headers = { 'Content-Type': 'application/json' }
+        if (groqKey.trim()) headers['X-Groq-Key'] = groqKey.trim()
+        if (geminiKey.trim()) headers['X-Gemini-Key'] = geminiKey.trim()
+
+        setIsAnalyzing(true)
+        const res = await fetch('/api/transcribe', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            audio_base64: reader.result,
+            mime_type: blob.type || 'audio/webm',
+            language,
+          }),
+        })
+        const data = await res.json()
+        if (data.transcript) {
+          const merged = `${transcriptRef.current} ${data.transcript}`.trim()
+          transcriptRef.current = merged
+          setTranscript(merged)
+          setVoiceNotice('')
+          await runAnalyze(merged, language)
+        } else {
+          setVoiceNotice(data.error || 'Type below or add a free Groq Whisper key in Settings.')
+          setIsAnalyzing(false)
+        }
+      } catch {
+        setIsAnalyzing(false)
+      }
+    }
+    reader.readAsDataURL(blob)
+  }
+
+  async function toggleListening() {
     if (isListening) {
       stopListeningAndAnalyze()
       return
@@ -197,12 +237,43 @@ export default function App() {
     stopSpeaking()
     setShowTranscriptBox(true)
     setClarification(null)
+    setVoiceNotice('')
 
+    const hadClarification = Boolean(clarification)
+    if (!hadClarification) {
+      transcriptRef.current = ''
+      setTranscript('')
+    }
+
+    const useCloudWhisper = Boolean(groqKey.trim() || geminiKey.trim())
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition
-    if (!SpeechRec) {
-      // Clean fallback if browser lacks Web Speech API
-      setIsListening(false)
-      return
+
+    // Always try MediaRecorder when Groq/Gemini key is set OR Web Speech API is absent
+    if (useCloudWhisper || !SpeechRec) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+        streamRef.current = stream
+        audioChunksRef.current = []
+        const mr = new MediaRecorder(stream)
+        mr.ondataavailable = (ev) => {
+          if (ev.data.size > 0) audioChunksRef.current.push(ev.data)
+        }
+        mr.onstop = () => {
+          const blob = new Blob(audioChunksRef.current, { type: mr.mimeType || 'audio/webm' })
+          if (blob.size > 0) transcribeAudioBlob(blob)
+        }
+        mediaRecorderRef.current = mr
+        mr.start()
+        setIsListening(true)
+        startAudioMonitoring(stream)
+        if (!SpeechRec && !useCloudWhisper) {
+          setVoiceNotice('Live mic waveform active — add a free Groq key in Settings for Whisper transcription, or type below.')
+        }
+        return
+      } catch {
+        setVoiceNotice('Mic unavailable — type your complaint below or click Demo Regional Voice.')
+        return
+      }
     }
 
     const rec = new SpeechRec()
@@ -210,12 +281,6 @@ export default function App() {
     rec.lang = speechLang
     rec.continuous = true
     rec.interimResults = true
-
-    const hadClarification = Boolean(clarification)
-    if (!hadClarification) {
-      transcriptRef.current = ''
-      setTranscript('')
-    }
 
     rec.onresult = (event) => {
       let interim = ''
@@ -238,6 +303,7 @@ export default function App() {
     rec.onerror = () => {
       setIsListening(false)
       stopAudioMonitoring()
+      setVoiceNotice('Browser speech blocked — type below or click Demo Regional Voice.')
     }
 
     rec.onend = () => {
@@ -252,6 +318,12 @@ export default function App() {
   }
 
   function stopListeningAndAnalyze() {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop()
+      setIsListening(false)
+      stopAudioMonitoring()
+      return
+    }
     try {
       recognitionRef.current?.stop()
     } catch {
@@ -388,6 +460,7 @@ export default function App() {
   }, 0)
 
   function saveSettings() {
+    localStorage.setItem('valence_groq_key', groqKey.trim())
     localStorage.setItem('valence_gemini_key', geminiKey.trim())
     setShowSettings(false)
   }
@@ -528,8 +601,8 @@ export default function App() {
                   />
 
                   <div className="voice-box-footer">
-                    <span style={{ fontSize: '12px', color: 'rgba(244,237,224,0.55)' }}>
-                      Editable before filing
+                    <span style={{ fontSize: '12px', color: voiceNotice ? 'var(--amber-soft)' : 'rgba(244,237,224,0.55)' }}>
+                      {voiceNotice || (groqKey.trim() ? 'Groq Whisper v3 Turbo active' : 'Editable before filing')}
                     </span>
                     <button
                       className="btn-secondary"
@@ -946,7 +1019,18 @@ export default function App() {
               </button>
             </div>
             <label style={{ fontSize: '12px', color: 'rgba(244,237,224,0.74)' }}>
-              Gemini API Key (Optional — works offline without key)
+              Groq API Key (Optional — Free Whisper v3 Turbo Voice)
+            </label>
+            <input
+              type="password"
+              className="field-input"
+              placeholder="gsk_..."
+              value={groqKey}
+              onChange={(e) => setGroqKey(e.target.value)}
+              style={{ marginBottom: '12px' }}
+            />
+            <label style={{ fontSize: '12px', color: 'rgba(244,237,224,0.74)' }}>
+              Gemini API Key (Optional — Multimodal Audio + Reasoning)
             </label>
             <input
               type="password"

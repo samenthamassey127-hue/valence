@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from db import create_case, delete_case, get_case, init_db, list_cases, list_statutes, update_case_status
-from engine import analyze_voice_input
+from engine import analyze_voice_input, transcribe_audio_base64
 
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 
@@ -48,13 +48,35 @@ class UpdateStatusRequest(BaseModel):
     status: Literal["Drafted", "RTI Filed", "Resolved"]
 
 
+class TranscribeRequest(BaseModel):
+    audio_base64: str = Field(..., min_length=10)
+    mime_type: str = Field(default="audio/webm")
+    language: str = Field(default="en-IN")
+
+
 @app.get("/api/health")
 def health_check() -> dict[str, str]:
     return {
         "status": "ok",
         "database": "sqlite",
+        "groq_whisper_configured": "yes" if os.getenv("GROQ_API_KEY") else "optional",
         "gemini_configured": "yes" if os.getenv("GEMINI_API_KEY") else "optional",
     }
+
+
+@app.post("/api/transcribe")
+def transcribe_endpoint(
+    body: TranscribeRequest,
+    x_groq_key: str | None = Header(default=None),
+    x_gemini_key: str | None = Header(default=None),
+):
+    return transcribe_audio_base64(
+        audio_base64=body.audio_base64,
+        mime_type=body.mime_type,
+        language=body.language,
+        groq_key=x_groq_key,
+        gemini_key=x_gemini_key,
+    )
 
 
 @app.get("/api/statutes")
