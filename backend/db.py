@@ -11,9 +11,13 @@ from pathlib import Path
 from typing import Any, Iterator
 
 DB_PATH = (
-    Path("/tmp/valence.db")
-    if os.getenv("VERCEL")
-    else Path(__file__).resolve().parent / "valence.db"
+    Path(os.getenv("VALENCE_DB_PATH"))
+    if os.getenv("VALENCE_DB_PATH")
+    else (
+        Path("/tmp/valence.db")
+        if os.getenv("VERCEL")
+        else Path(__file__).resolve().parent / "valence.db"
+    )
 )
 
 SEED_STATUTES: list[dict[str, Any]] = [

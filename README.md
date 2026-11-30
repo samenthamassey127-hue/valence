@@ -37,3 +37,9 @@ python -m uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
 Open **http://127.0.0.1:8000** in your browser (or double-click `start_valence.bat` on Windows).
+
+### 3. Run with Docker (One Command)
+```bash
+docker compose up --build
+```
+The multi-stage `Dockerfile` builds the React + Vite frontend with Node 22, packages it with FastAPI + Uvicorn (Python 3.12), persists SQLite in a Docker volume (`valence_data`), and exposes `http://localhost:8000`.

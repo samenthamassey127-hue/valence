@@ -1,0 +1,17 @@
+services:
+  valence:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: valence-app
+    ports:
+      - "8000:8000"
+    environment:
+      - VALENCE_DB_PATH=/app/data/valence.db
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+    volumes:
+      - valence_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  valence_data:
